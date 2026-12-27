@@ -3,7 +3,9 @@ repos:
     rev: v5.0.0
     hooks:
       - id: trailing-whitespace
+        exclude: ^benchmarks/results/  # generated; must match the generator byte for byte
       - id: end-of-file-fixer
+        exclude: ^benchmarks/results/
       - id: check-yaml
       - id: check-toml
       - id: check-added-large-files
