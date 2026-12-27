@@ -45,23 +45,23 @@ def test_significant_drop_is_a_regression_and_noise_is_unchanged() -> None:
     assert by_id["drop"].change is Change.REGRESSED
     assert by_id["gain"].change is Change.IMPROVED
     assert by_id["noise"].change is Change.UNCHANGED
-    assert by_id["drop"].p_value == pytest.approx(1 / 126)
+    assert by_id["drop"].p_value == pytest.approx(1 / 252)  # one-sided
     assert by_id["drop"].pass_rate_delta == -1.0
     assert comparison.has_regressions
     assert comparison.has_drop
 
 
 def test_multiple_comparison_correction_can_withhold_significance() -> None:
-    # 5/5 -> 1/5 has p = 0.048 alone, but not after adjusting across 10 tests.
+    # 5/5 -> 1/5 has one-sided p = 0.024 alone, but among 10 tests that are just as
+    # noisy (3/5 in both runs) that is not enough evidence.
     base = _run("b", _test("t0", 5, 5), *(_test(f"t{i}", 3, 5) for i in range(1, 10)))
     head = _run("h", _test("t0", 1, 5), *(_test(f"t{i}", 3, 5) for i in range(1, 10)))
 
     comparison = compare_runs(base, head)
 
     t0 = comparison.tests[0]
-    assert t0.p_value == pytest.approx(12 / 252)
-    assert t0.adjusted_p is not None
-    assert t0.adjusted_p > 0.05
+    assert t0.p_value == pytest.approx(6 / 252)
+    assert t0.adjusted_p is None or t0.adjusted_p > 0.05
     assert t0.change is Change.UNCHANGED
     assert not comparison.has_regressions
     assert comparison.has_drop  # still visible to --fail-on any-drop
@@ -167,3 +167,18 @@ def test_single_comparable_test_has_no_interval() -> None:
     assert comparison.pass_rate is not None
     assert comparison.pass_rate.interval is None
     assert not comparison.pass_rate.significant
+
+
+def test_rock_solid_tests_do_not_dilute_a_clear_regression() -> None:
+    # 45 tests pass 5/5 in both runs and can't show any change; under plain
+    # Benjamini-Hochberg they would make the 5/5 -> 0/5 drop impossible to detect.
+    stable = [_test(f"stable-{i}", 5, 5) for i in range(45)]
+    base = _run("b", _test("broken", 5, 5), *stable)
+    head = _run("h", _test("broken", 0, 5), *stable)
+
+    comparison = compare_runs(base, head)
+
+    broken = comparison.tests[0]
+    assert broken.change is Change.REGRESSED
+    assert broken.adjusted_p == pytest.approx(1 / 252)
+    assert all(t.adjusted_p is None for t in comparison.tests[1:])

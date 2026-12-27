@@ -7,7 +7,13 @@ from enum import StrEnum
 from statistics import fmean
 
 from evalsentry.models import RunResult, TestResult, TestStatus
-from evalsentry.stats import Interval, benjamini_hochberg, fisher_exact, paired_bootstrap_ci
+from evalsentry.stats import (
+    Interval,
+    OneSided,
+    discrete_fdr,
+    fisher_one_sided,
+    paired_bootstrap_ci,
+)
 from evalsentry.stats.bootstrap import DEFAULT_SEED
 
 DEFAULT_ALPHA = 0.05
@@ -35,8 +41,10 @@ class TestComparison:
     change: Change
     base: TestResult | None
     head: TestResult | None
+    # One-sided p-value in the direction of the observed change.
     p_value: float | None = None
-    # Benjamini-Hochberg adjusted p-value; significance is decided on this one.
+    # FDR-adjusted p-value that significance is decided on; None when the test was set
+    # aside because its sample counts could not reach significance whatever happened.
     adjusted_p: float | None = None
     # A pass/fail flip between single-sample runs: reported, but not statistically backed.
     unverified: bool = False
@@ -108,13 +116,15 @@ def compare_runs(
 ) -> Comparison:
     """Match tests by suite and id and classify how each one changed.
 
-    For each test present in both runs with an unchanged definition, a
-    two-sided Fisher exact test compares passing vs. non-passing samples.
-    p-values are adjusted with Benjamini-Hochberg across all such tests, and
-    a test counts as regressed or improved only when its adjusted p-value is
-    below ``alpha``. Tests with a single sample on both sides cannot reach
-    significance; a pass/fail flip between them is reported as an
-    *unverified* regression or improvement instead.
+    For each test present in both runs with an unchanged definition, one-sided
+    Fisher exact tests ask whether head passed less often (a regression) or
+    more often (an improvement) than base. Each question is a separate family
+    with its false discovery rate controlled at ``alpha`` by discrete FDR
+    control (Tarone's step plus Benjamini-Hochberg), which sets aside tests
+    that could not reach significance whatever happened, such as 5/5 passes
+    in both runs. Only the regression family gates CI. Tests with a single
+    sample on both sides cannot reach significance; a pass/fail flip between
+    them is reported as an *unverified* regression or improvement instead.
 
     Suite-level pass rate and score changes are summarised over comparable
     tests with a paired bootstrap confidence interval at ``1 - alpha``.
@@ -182,25 +192,52 @@ def _classify(base: TestResult | None, head: TestResult) -> TestComparison:
         flipped = Change.IMPROVED if head.passed_samples else Change.REGRESSED
         return replace(unchanged, change=flipped, unverified=True)
 
-    p_value = fisher_exact(
+    return unchanged
+
+
+def _apply_significance(tests: list[TestComparison], alpha: float) -> list[TestComparison]:
+    eligible = [
+        i
+        for i, t in enumerate(tests)
+        if t.change is Change.UNCHANGED
+        and t.base is not None
+        and t.head is not None
+        and not (len(t.base.samples) == 1 and len(t.head.samples) == 1)
+    ]
+    regression = [_one_sided(tests[i], greater=True) for i in eligible]
+    improvement = [_one_sided(tests[i], greater=False) for i in eligible]
+    regression_adjusted = discrete_fdr(
+        [r.p_value for r in regression], [r.min_attainable for r in regression], alpha
+    )
+    improvement_adjusted = discrete_fdr(
+        [r.p_value for r in improvement], [r.min_attainable for r in improvement], alpha
+    )
+
+    result = list(tests)
+    for k, index in enumerate(eligible):
+        test = tests[index]
+        reg_adj, imp_adj = regression_adjusted[k], improvement_adjusted[k]
+        adjusted: float | None
+        if reg_adj is not None and reg_adj < alpha:
+            change, p_value, adjusted = Change.REGRESSED, regression[k].p_value, reg_adj
+        elif imp_adj is not None and imp_adj < alpha:
+            change, p_value, adjusted = Change.IMPROVED, improvement[k].p_value, imp_adj
+        elif (test.pass_rate_delta or 0.0) < 0:
+            change, p_value, adjusted = Change.UNCHANGED, regression[k].p_value, reg_adj
+        else:
+            change, p_value, adjusted = Change.UNCHANGED, improvement[k].p_value, imp_adj
+        result[index] = replace(test, change=change, p_value=p_value, adjusted_p=adjusted)
+    return result
+
+
+def _one_sided(test: TestComparison, *, greater: bool) -> OneSided:
+    assert test.base is not None
+    assert test.head is not None
+    base, head = test.base, test.head
+    return fisher_one_sided(
         base.passed_samples,
         len(base.samples) - base.passed_samples,
         head.passed_samples,
         len(head.samples) - head.passed_samples,
+        greater=greater,
     )
-    return replace(unchanged, p_value=p_value)
-
-
-def _apply_significance(tests: list[TestComparison], alpha: float) -> list[TestComparison]:
-    tested = [i for i, t in enumerate(tests) if t.p_value is not None]
-    adjusted = benjamini_hochberg([tests[i].p_value or 0.0 for i in tested])
-
-    result = list(tests)
-    for index, adjusted_p in zip(tested, adjusted, strict=True):
-        test = tests[index]
-        change = Change.UNCHANGED
-        if adjusted_p < alpha:
-            delta = test.pass_rate_delta or 0.0
-            change = Change.REGRESSED if delta < 0 else Change.IMPROVED
-        result[index] = replace(test, change=change, adjusted_p=adjusted_p)
-    return result

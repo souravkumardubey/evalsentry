@@ -3,5 +3,5 @@
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Single run, flag any pass→fail | 54% | 32% | 52% | 77% | 3.10 | 95% | 46% |
 | 5 samples, flag any drop | 92% | 80% | 96% | 100% | 7.91 | 100% | 37% |
-| evalsentry, 5 samples | 0% | 0% | 0% | 0% | 0.00 | 0% | 100% |
-| evalsentry, 10 samples | 22% | 1% | 6% | 61% | 0.00 | 0% | 100% |
+| evalsentry, 5 samples | 12% | 0% | 5% | 30% | 0.01 | 1% | 99% |
+| evalsentry, 10 samples | 43% | 6% | 32% | 90% | 0.03 | 3% | 99% |
