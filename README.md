@@ -7,6 +7,8 @@
 in YAML, run it against your app, and fail CI when a prompt or model change
 breaks something.
 
+![evalsentry catching a regression: 10/10 -> 0/10 passes, adjusted p < 0.001](docs/demo/demo.gif)
+
 > **Status:** early development. Deterministic checks, LLM-judge grading,
 > repeated sampling, caching, cost tracking and statistically sound run
 > comparisons work today, with a GitHub Action that reports regressions on
@@ -472,6 +474,17 @@ uv run ruff check .      # lint
 uv run ruff format .     # format
 uv run mypy              # strict type-check
 ```
+
+### Releasing
+
+Pushing a tag like `v0.3.0` runs the [Release workflow](.github/workflows/release.yml):
+it checks the tag matches `__version__`, builds, publishes to PyPI with trusted
+publishing (no API token) and creates a GitHub release. Then move the action's
+`v0` tag: `git tag -f v0 v0.3.0 && git push -f origin v0`.
+
+The demo GIF is rendered from [`docs/demo/demo.tape`](docs/demo/demo.tape) by the
+manually triggered Demo workflow; download its artifact and commit
+`docs/demo/demo.gif` after CLI output changes.
 
 ## License
 
