@@ -20,9 +20,11 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
+from rich.prompt import Prompt
 from rich.table import Table
 
 from evalsentry import __version__
+from evalsentry.calibration import append_item, load_items, pending
 from evalsentry.ci import detect_revision, git
 from evalsentry.compare import DEFAULT_ALPHA, Comparison, compare_runs
 from evalsentry.config import Suite, load_suites
@@ -378,6 +380,51 @@ def compare(
             path.write_text(render(comparison), encoding="utf-8")
 
     raise typer.Exit(_compare_exit_code(comparison, fail_on))
+
+
+@app.command()
+def label(
+    items: Annotated[Path, typer.Argument(help="JSONL of {id, input, output, rubric} to label.")],
+    out: Annotated[
+        Path, typer.Option("--out", "-o", help="JSONL file labels are appended to.")
+    ] = Path("labels.jsonl"),
+) -> None:
+    """Label outputs pass/fail by hand, to measure how far to trust the LLM judge.
+
+    Resumable: items already in --out are skipped, and every answer is saved
+    immediately. Keys: p = satisfies the rubric, f = doesn't, s = skip, q = quit.
+    """
+    console = Console()
+    try:
+        progress = pending(load_items(items), out)
+    except ConfigError as exc:
+        Console(stderr=True).print(f"[red]error:[/] {exc}", highlight=False)
+        raise typer.Exit(ExitCode.USAGE_ERROR) from None
+
+    total = progress.done + len(progress.todo)
+    labelled = progress.done
+    for item in progress.todo:
+        console.rule(f"{labelled + 1}/{total} · {escape(item.id)}")
+        console.print(f"[bold]Rubric[/]\n{escape(item.rubric)}\n", highlight=False)
+        console.print(f"[bold]Input[/]\n{escape(_as_text(item.input))}\n", highlight=False)
+        console.print(f"[bold]Output[/]\n{escape(_as_text(item.output))}\n", highlight=False)
+        answer = Prompt.ask(
+            "Satisfies the rubric? [p]ass / [f]ail / [s]kip / [q]uit",
+            choices=["p", "f", "s", "q"],
+            show_choices=False,
+            console=console,
+        )
+        if answer == "q":
+            break
+        if answer == "s":
+            continue
+        append_item(out, item.model_copy(update={"label": answer == "p"}))
+        labelled += 1
+    console.print(f"{labelled}/{total} labelled; saved to {out}", highlight=False)
+
+
+def _as_text(value: object) -> str:
+    return value if isinstance(value, str) else json.dumps(value, indent=2, ensure_ascii=False)
 
 
 @app.command("github-comment")
