@@ -216,7 +216,7 @@ call the target several times and `min_pass_rate` to decide how many must pass:
 
 ```yaml
 defaults:
-  samples: 5          # per test, overridable per test or with --samples
+  samples: 10         # per test, overridable per test or with --samples
   min_pass_rate: 0.8  # 4 of 5 samples must pass (default 1.0: all)
 ```
 
@@ -242,19 +242,19 @@ Every `evalsentry run` is recorded with its git branch and commit. `evalsentry
 compare` checks whether a change really made things worse:
 
 ```bash
-git checkout main && evalsentry run -n 5        # baseline
-git checkout my-change && evalsentry run -n 5
+git checkout main && evalsentry run -n 10       # baseline
+git checkout my-change && evalsentry run -n 10
 evalsentry compare                               # main vs HEAD
 ```
 
 ```
 Comparing base dd3de40d → head 4d2c0afd (alpha 0.05)
 Pass rate: 100.0% → 80.0% (-20.0 pts, 95% CI [-60.0, +0.0] pts, not significant)
-┏━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━┳━━━━━━┳━━━━━━━━━━┓
-┃ Change    ┃ Suite       ┃ Test            ┃ Base ┃ Head ┃ p (adj.) ┃
-┡━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━╇━━━━━━╇━━━━━━━━━━┩
-│ regressed │ support-bot │ refund-timeline │  5/5 │  0/5 │    0.040 │
-└───────────┴─────────────┴─────────────────┴──────┴──────┴──────────┘
+┏━━━━━━━━━━━┳━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━┳━━━━━━━━━━┓
+┃ Change    ┃ Suite       ┃ Test            ┃  Base ┃ Head ┃ p (adj.) ┃
+┡━━━━━━━━━━━╇━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━╇━━━━━━━━━━┩
+│ regressed │ support-bot │ refund-timeline │ 10/10 │ 0/10 │   <0.001 │
+└───────────┴─────────────┴─────────────────┴───────┴──────┴──────────┘
 1 regressed, 4 unchanged
 ```
 
@@ -266,17 +266,21 @@ the HTML is a single self-contained file.
 
 ### How changes are judged
 
-LLM outputs vary between calls, so a test going from 5/5 to 4/5 passes may be
-noise. evalsentry separates real changes from noise in three steps:
+LLM outputs vary between calls, so a test going from 10/10 to 8/10 passes may
+be noise. evalsentry separates real changes from noise in three steps:
 
-1. **Per test: Fisher's exact test** asks how likely the observed pass counts
-   would be if the true pass rate had not changed. It is exact for the handful
-   of samples evals can afford, where common approximations are unreliable.
-2. **Across tests: Benjamini-Hochberg correction.** With 50 tests at a 5%
-   threshold, 2-3 would look significant by pure chance. Adjusted p-values keep
-   the expected share of false alarms among flagged tests below `--alpha`
-   (default 0.05). A test is *regressed* or *improved* only when its adjusted
-   p-value is below `--alpha`.
+1. **Per test: one-sided Fisher exact tests** ask whether head passed *less*
+   often than base (a regression) or *more* often (an improvement). Fisher's
+   test is exact for the handful of samples evals can afford, where common
+   approximations are unreliable.
+2. **Across tests: false discovery rate control.** With 50 tests at a 5%
+   threshold, 2-3 would look significant by pure chance. Benjamini-Hochberg
+   correction keeps the expected share of false alarms among flagged tests
+   below `--alpha` (default 0.05). Because pass counts are discrete, tests that
+   could not show a change whatever happened (e.g. 10/10 in both runs) are set
+   aside first (Tarone's method), so a suite's many stable tests don't drown
+   out the few that changed. Regressions and improvements are separate
+   families; only regressions fail CI.
 3. **Overall: paired bootstrap.** The suite's mean pass rate and judge score
    get a confidence interval by resampling tests 10,000 times, comparing each
    test with itself so test difficulty cancels out. *Significant* means the
@@ -286,11 +290,34 @@ The per-test and overall answers are different questions: in the example
 above one test clearly broke, but with only five tests one broken test is not
 enough to show a suite-wide drop.
 
+### How well it works
+
+[`benchmarks/planted_regressions.py`](benchmarks/planted_regressions.py)
+simulates 1,000 pull requests on a 50-test suite (30% of tests flaky), plants
+real regressions in 5 tests of each, and counts what each method catches and
+how often it flags tests that did not change:
+
+| Method | Regressions caught | Large drops (-80 pts) caught | False alarms per PR |
+|---|---:|---:|---:|
+| Single run, flag any pass→fail | 54% | 77% | 3.10 |
+| 5 samples, flag any drop | 92% | 100% | 7.91 |
+| evalsentry, 5 samples | 12% | 30% | 0.01 |
+| **evalsentry, 10 samples** | **43%** | **90%** | **0.03** |
+
+![Planted-regression benchmark](benchmarks/results/planted_regressions.svg)
+
+Naive checks catch regressions but bury them in false alarms, so teams learn
+to ignore them. evalsentry flags an unchanged test in about 3% of PRs, and at
+10 samples catches 90% of large regressions. Honest limits: small drops (-30
+points) are rarely detectable with 10 samples, and 5 samples are too few for
+anything but the largest regressions. Use 10 or more samples per test.
+Full results: [`benchmarks/results/planted_regressions.md`](benchmarks/results/planted_regressions.md).
+
 Other outcomes:
 
 | Change | Meaning |
 |---|---|
-| `regressed (unverified)` / `improved (unverified)` | a pass/fail flip between single-sample runs; reported, but one sample can't prove significance. Use `--samples 5` or more |
+| `regressed (unverified)` / `improved (unverified)` | a pass/fail flip between single-sample runs; reported, but one sample can't prove significance. Use `--samples 10` or more |
 | `edited` | the test's input, assertions or judge model changed, so old results don't apply |
 | `added` / `removed` | the test exists in only one run |
 | `errored` | either run errored on the test, so it can't be compared |
@@ -354,7 +381,7 @@ jobs:
       - uses: souravkumardubey/evalsentry@v0
         with:
           path: evals
-          samples: 5
+          samples: 10
           install: -r requirements.txt   # if python targets need your app's dependencies
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -382,7 +409,7 @@ How it works:
 |---|---|---|
 | `path` | `evals` | suite file or directory, relative to `working-directory` |
 | `working-directory` | `.` | where evalsentry runs; python targets are imported from here |
-| `samples` | suite setting | calls per test; 5 or more gives meaningful statistics |
+| `samples` | suite setting | calls per test; 10 or more gives meaningful statistics |
 | `baseline-branch` | repository default branch | branch PRs are compared against |
 | `alpha` | `0.05` | significance level |
 | `fail-on` | `regression` | `regression`, `any-drop` or `never` |
