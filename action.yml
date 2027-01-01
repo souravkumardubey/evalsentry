@@ -68,7 +68,7 @@ runs:
   using: composite
   steps:
     - name: Install uv
-      uses: astral-sh/setup-uv@v6
+      uses: astral-sh/setup-uv@v10
 
     - name: Install evalsentry
       shell: bash
@@ -90,7 +90,7 @@ runs:
 
     - name: Restore recorded results
       id: restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: ${{ inputs.working-directory }}/.evalsentry
         # Never an exact hit: restore-keys picks the newest results saved from the baseline branch.
@@ -175,7 +175,7 @@ runs:
 
     - name: Upload reports
       if: steps.compare.outcome == 'success'
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: ${{ inputs.artifact-name }}
         path: ${{ runner.temp }}/evalsentry-report
@@ -183,7 +183,7 @@ runs:
 
     - name: Save results as the new baseline
       if: github.event_name == 'push' && github.ref_name == inputs.baseline-branch
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: ${{ inputs.working-directory }}/.evalsentry
         key: evalsentry-v1-${{ runner.os }}-${{ inputs.cache-key }}-${{ inputs.baseline-branch }}-${{ github.sha }}

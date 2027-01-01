@@ -398,7 +398,7 @@ jobs:
   evals:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: souravkumardubey/evalsentry@v0
         with:
           path: evals
