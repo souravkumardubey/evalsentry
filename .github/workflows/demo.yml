@@ -1,0 +1,32 @@
+name: Demo
+
+# Renders the README demo GIF from docs/demo/demo.tape. Run manually after changes
+# that affect the CLI output, then download the artifact and commit docs/demo/demo.gif.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    name: Record demo GIF
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install evalsentry from this checkout
+        run: |
+          uv venv --quiet "$RUNNER_TEMP/venv"
+          uv pip install --quiet --python "$RUNNER_TEMP/venv/bin/python" .
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: docs/demo/setup.sh /tmp/evalsentry-demo
+      # vhs-action v3 still targets Node 20; GitHub runs it on Node 24 with a warning.
+      - uses: charmbracelet/vhs-action@v3
+        with:
+          path: docs/demo/demo.tape
+      - uses: actions/upload-artifact@v7
+        with:
+          name: demo-gif
+          path: docs/demo/demo.gif
+          if-no-files-found: error
