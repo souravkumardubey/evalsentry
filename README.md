@@ -209,6 +209,25 @@ fails again the test is reported as an error, not a failure.
 Other judge settings: `temperature` (default 0), `timeout_s` (60) and
 `max_retries` (3; rate limits and 5xx are retried with backoff).
 
+#### Can you trust the judge?
+
+Measure it. Label a sample of outputs by hand, then let the judge grade the
+same outputs:
+
+```bash
+evalsentry label items.jsonl -o labels.jsonl        # p/f per item, resumable
+evalsentry calibrate labels.jsonl --suite evals/tone.yaml
+```
+
+`items.jsonl` holds one `{"id", "input", "output", "rubric"}` object per line.
+`calibrate` grades each item exactly as `llm_judge` would and reports
+agreement, Cohen's κ (agreement corrected for chance) with a confidence
+interval, whether the judge errs lenient or strict, and every disagreement
+with the judge's reasoning, which is where ambiguous rubrics show up.
+`--min-kappa 0.6` exits 1 below a threshold, to gate judge changes in CI.
+[`benchmarks/judge_calibration`](benchmarks/judge_calibration) is a ready-made
+150-item study.
+
 ### Sampling
 
 LLM apps are non-deterministic, so one call proves little. Set `samples` to
@@ -338,6 +357,8 @@ evalsentry runs [--limit/-l N] [--db FILE]
 evalsentry compare [BASE] [HEAD] [--alpha A] [--fail-on regression|any-drop|never]
                [--md-out FILE] [--html-out FILE] [--json-out FILE] [--db FILE]
                [--if-no-base error|skip] [--verbose/-v]
+evalsentry label ITEMS.jsonl [--out/-o FILE]
+evalsentry calibrate LABELS.jsonl --suite FILE [--min-kappa K] [--show N] [--json-out FILE]
 evalsentry github-comment REPORT.md [--key KEY] [--best-effort]
 evalsentry --version
 ```
@@ -436,7 +457,9 @@ the example app, covering both the cached and the fallback baseline.
       bootstrap confidence intervals; console, JSON, Markdown and HTML reports
 - [x] GitHub Action that comments regressions on pull requests
 - [x] Shared assertions, CSV/JSONL test sources, `validate` and a JSON Schema for suites
-- [ ] Judge calibration against human labels and a seeded-regression benchmark
+- [x] Planted-regression benchmark, and the statistics fix it led to
+- [x] Judge calibration tooling (`label`, `calibrate`)
+- [ ] Judge calibration study results (kit ready in `benchmarks/judge_calibration`)
 
 ## Development
 
