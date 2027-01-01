@@ -480,7 +480,7 @@ uv run mypy              # strict type-check
 Pushing a tag like `v0.3.0` runs the [Release workflow](.github/workflows/release.yml):
 it checks the tag matches `__version__`, builds, publishes to PyPI with trusted
 publishing (no API token) and creates a GitHub release. Then move the action's
-`v0` tag: `git tag -f v0 v0.3.0 && git push -f origin v0`.
+`v0` tag: `git tag -f v0 'v0.3.0^{}' && git push -f origin v0`.
 
 The demo GIF is rendered from [`docs/demo/demo.tape`](docs/demo/demo.tape) by the
 manually triggered Demo workflow; download its artifact and commit
