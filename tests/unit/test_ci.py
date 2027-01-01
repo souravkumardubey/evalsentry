@@ -32,7 +32,23 @@ def _git(sha: str | None = "abc123", branch: str | None = "HEAD") -> GitRunner:
 def test_branch_from_github_actions_environment(
     env: dict[str, str], expected_branch: str | None
 ) -> None:
+    env = {**env, "GITHUB_SHA": "abc123"}  # running in the workflow's own checkout
+
     assert detect_revision(env, _git(branch="HEAD")) == Revision("abc123", expected_branch)
+
+
+def test_ci_branch_is_ignored_in_a_different_checkout() -> None:
+    # e.g. a workflow on main evaluating another repository on branch "feat"
+    env = {
+        "GITHUB_ACTIONS": "true",
+        "GITHUB_REF_TYPE": "branch",
+        "GITHUB_REF_NAME": "main",
+        "GITHUB_SHA": "workflow-sha",
+    }
+
+    assert detect_revision(env, _git(sha="other-sha", branch="feat")) == Revision(
+        "other-sha", "feat"
+    )
 
 
 def test_local_checkout_uses_git() -> None:

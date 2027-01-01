@@ -36,8 +36,13 @@ def detect_revision(env: Mapping[str, str] | None = None, run_git: GitRunner = g
     matching what `evalsentry compare HEAD` resolves later.
     """
     env = os.environ if env is None else env
-    sha = run_git("rev-parse", "HEAD") or env.get("GITHUB_SHA") or None
-    return Revision(sha=sha, branch=_ci_branch(env) or _git_branch(run_git))
+    local_sha = run_git("rev-parse", "HEAD")
+    sha = local_sha or env.get("GITHUB_SHA") or None
+    # The workflow's branch only describes this checkout if HEAD is the workflow's commit;
+    # evalsentry may be running in another repository or a worktree of another commit.
+    same_checkout = local_sha is None or local_sha == env.get("GITHUB_SHA")
+    ci_branch = _ci_branch(env) if same_checkout else None
+    return Revision(sha=sha, branch=ci_branch or _git_branch(run_git))
 
 
 def _ci_branch(env: Mapping[str, str]) -> str | None:
