@@ -261,7 +261,7 @@ def comparison_to_markdown(comparison: Comparison) -> str:
     if any(t.unverified for t in comparison.tests):
         lines.append(
             "<sub>Unverified: single-sample tests can't show statistical significance; "
-            "run with `--samples 5` or more to confirm.</sub>"
+            "run with `--samples 10` or more to confirm.</sub>"
         )
     return "\n".join(lines).rstrip() + "\n"
 

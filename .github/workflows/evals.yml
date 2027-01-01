@@ -25,7 +25,7 @@ jobs:
         with:
           working-directory: examples/hello
           path: evals
-          samples: 5
+          samples: 10
           cache-key: hello
       - name: Show outputs
         if: always() && github.event_name == 'pull_request'
@@ -44,7 +44,7 @@ jobs:
         with:
           working-directory: examples/hello
           path: evals
-          samples: 5
+          samples: 10
           cache-key: never-saved
           comment: "false"
           artifact-name: evalsentry-report-fallback

@@ -83,7 +83,7 @@ def test_markdown_has_headline_table_and_unverified_note() -> None:
     assert "🔴 **Regressions detected**" in markdown
     assert "| 🔴 | regressed | `bot/refund` | 5/5 | 0/5 |" in markdown
     assert "`bot/pipe\\|name`" in markdown
-    assert "run with `--samples 5`" in markdown
+    assert "run with `--samples 10`" in markdown
     assert "stable-0" not in markdown
 
 
