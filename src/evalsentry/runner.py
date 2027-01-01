@@ -88,7 +88,7 @@ async def run_suites(
             if suite.judge is None:
                 contexts.append(EvalContext())
                 continue
-            judge = _build_judge(suite.judge, judge_client_factory, cache, cache_mode, meter)
+            judge = build_judge(suite.judge, judge_client_factory, cache, cache_mode, meter)
             judges.append(judge.client)
             contexts.append(EvalContext(judge=judge))
 
@@ -145,7 +145,7 @@ def compile_assertions(suite: Suite) -> list[tuple[Assertion, ...]]:
     return compiled
 
 
-def _build_judge(
+def build_judge(
     config: JudgeConfig,
     factory: JudgeClientFactory,
     cache: ResponseCache | None,

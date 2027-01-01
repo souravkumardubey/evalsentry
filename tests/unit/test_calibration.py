@@ -7,6 +7,7 @@ from typer.testing import CliRunner
 from evalsentry.calibration import LabelItem, append_item, load_items, pending
 from evalsentry.cli import ExitCode, app
 from evalsentry.errors import ConfigError
+from evalsentry.llm import ChatRequest, ChatResponse
 
 runner = CliRunner(env={"COLUMNS": "120"})
 
@@ -76,3 +77,116 @@ def test_label_command_reports_bad_input(tmp_path: Path) -> None:
 
     assert result.exit_code == ExitCode.USAGE_ERROR
     assert "cannot read file" in result.stderr
+
+
+class LenientJudge:
+    """Passes everything except outputs containing 'rude'; errors on 'crash'."""
+
+    endpoint = "fake://judge"
+    calls = 0
+
+    async def complete(self, request: ChatRequest) -> ChatResponse:
+        LenientJudge.calls += 1
+        text = request.messages[1].content  # the message holding the graded output
+        if "crash" in text:
+            return ChatResponse(content="not json", model=request.model)
+        passed = "rude" not in text
+        verdict = {
+            "reasoning": "looks fine" if passed else "rude",
+            "score": 4 if passed else 1,
+            "pass": passed,
+        }
+        return ChatResponse(content=json.dumps(verdict), model=request.model)
+
+    async def aclose(self) -> None:
+        return None
+
+
+@pytest.fixture
+def study(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("evalsentry.cli.create_judge_client", lambda _: LenientJudge())
+    LenientJudge.calls = 0
+    (tmp_path / "suite.yaml").write_text(
+        "suite: s\ntarget: {type: python, function: m:f}\njudge: {model: fake-judge}\n"
+        "tests: [{id: t, input: x, assert: [{type: contains, value: x}]}]\n"
+    )
+    rows = (
+        [("good", "polite answer", True)] * 6
+        + [("sloppy", "polite but wrong", False)] * 3  # judge too lenient here
+        + [("rude", "rude answer", False)] * 3
+        + [("broken", "crash", True)]
+    )
+    with (tmp_path / "labels.jsonl").open("w") as file:
+        for n, (kind, output, label) in enumerate(rows):
+            item = {
+                "id": f"{kind}-{n}",
+                "input": "q",
+                "output": output,
+                "rubric": "r",
+                "label": label,
+            }
+            file.write(json.dumps(item) + "\n")
+    return tmp_path
+
+
+def test_calibrate_reports_agreement_mistakes_and_errors(study: Path) -> None:
+    result = runner.invoke(
+        app, ["calibrate", "labels.jsonl", "--suite", "suite.yaml", "--json-out", "c.json"]
+    )
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "Judge fake-judge vs 12 human labels" in result.stdout
+    assert "Agreement 75.0%" in result.stdout
+    assert "3 (too lenient)" in result.stdout
+    assert "Disagreements (3 of 3)" in result.stdout
+    assert "1 item(s) could not be graded" in result.stdout
+    report = json.loads((study / "c.json").read_text())
+    assert report["agreement"]["too_lenient"] == 3
+    assert report["agreement"]["too_strict"] == 0
+    assert report["agreement"]["kappa"]["estimate"] == pytest.approx(0.5)
+
+
+def test_calibrate_min_kappa_gates_and_cache_avoids_repeat_calls(study: Path) -> None:
+    first = runner.invoke(
+        app, ["calibrate", "labels.jsonl", "--suite", "suite.yaml", "--min-kappa", "0.6"]
+    )
+    calls_after_first = LenientJudge.calls
+    second = runner.invoke(
+        app, ["calibrate", "labels.jsonl", "--suite", "suite.yaml", "--min-kappa", "0.4"]
+    )
+
+    assert first.exit_code == ExitCode.TESTS_FAILED
+    assert second.exit_code == ExitCode.OK
+    # Every judge response, including the malformed ones, is served from the cache.
+    assert LenientJudge.calls == calls_after_first
+
+
+@pytest.mark.parametrize(
+    ("suite", "error"),
+    [
+        (
+            "suite: s\ntarget: {type: python, function: m:f}\ntests: [{id: t, input: x, assert: "
+            "[{type: contains, value: x}]}]\n",
+            "suite has no `judge`",
+        ),
+    ],
+)
+def test_calibrate_requires_a_judge(study: Path, suite: str, error: str) -> None:
+    (study / "suite.yaml").write_text(suite)
+
+    result = runner.invoke(app, ["calibrate", "labels.jsonl", "--suite", "suite.yaml"])
+
+    assert result.exit_code == ExitCode.USAGE_ERROR
+    assert error in result.stderr
+
+
+def test_calibrate_rejects_unlabelled_items(study: Path) -> None:
+    (study / "labels.jsonl").write_text(
+        json.dumps({"id": "a", "input": "q", "output": "o", "rubric": "r"}) + "\n"
+    )
+
+    result = runner.invoke(app, ["calibrate", "labels.jsonl", "--suite", "suite.yaml"])
+
+    assert result.exit_code == ExitCode.USAGE_ERROR
+    assert "items without a label: a" in result.stderr

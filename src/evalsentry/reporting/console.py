@@ -6,6 +6,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
+from evalsentry.llm.metering import UsageSummary
 from evalsentry.models import RunResult, SampleResult, TestResult, TestStatus
 
 _STATUS_STYLE = {
@@ -44,7 +45,7 @@ def render_run(run: RunResult, console: Console, *, verbose: bool = False) -> No
 
     console.print(summary_line(run))
     if run.usage.calls:
-        console.print(usage_line(run), highlight=False)
+        console.print(usage_line(run.usage), highlight=False)
 
 
 def summary_line(run: RunResult) -> str:
@@ -56,8 +57,7 @@ def summary_line(run: RunResult) -> str:
     return f"{', '.join(parts)} in {run.duration_s:.1f}s [dim](run {run.run_id[:8]})[/]"
 
 
-def usage_line(run: RunResult) -> str:
-    usage = run.usage
+def usage_line(usage: UsageSummary) -> str:
     tokens = usage.usage.input_tokens + usage.usage.output_tokens
     line = (
         f"[dim]judge: {usage.calls} call{'s' if usage.calls != 1 else ''} "

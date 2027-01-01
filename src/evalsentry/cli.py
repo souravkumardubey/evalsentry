@@ -24,26 +24,37 @@ from rich.prompt import Prompt
 from rich.table import Table
 
 from evalsentry import __version__
-from evalsentry.calibration import append_item, load_items, pending
+from evalsentry.calibration import (
+    Calibration,
+    LabelItem,
+    append_item,
+    load_items,
+    pending,
+)
+from evalsentry.calibration import calibrate as run_calibration
 from evalsentry.ci import detect_revision, git
 from evalsentry.compare import DEFAULT_ALPHA, Comparison, compare_runs
-from evalsentry.config import Suite, load_suites
+from evalsentry.config import JudgeConfig, Suite, load_suites
 from evalsentry.config.json_schema import suite_json_schema_text
 from evalsentry.errors import ConfigError, StorageError
 from evalsentry.github import GitHubClient, GitHubError, PullRequestContext, comment_marker
 from evalsentry.llm.cache import DEFAULT_CACHE_PATH, CacheMode, ResponseCache
+from evalsentry.llm.metering import CostMeter
 from evalsentry.models import RunResult, TestResult
 from evalsentry.reporting import (
+    calibration_to_json,
     comparison_to_html,
     comparison_to_json,
     comparison_to_markdown,
     missing_baseline_markdown,
+    render_calibration,
     render_comparison,
     render_run,
     run_to_json,
 )
 from evalsentry.runner import (
     DEFAULT_CONCURRENCY,
+    build_judge,
     compile_assertions,
     create_judge_client,
     run_suites,
@@ -421,6 +432,65 @@ def label(
         append_item(out, item.model_copy(update={"label": answer == "p"}))
         labelled += 1
     console.print(f"{labelled}/{total} labelled; saved to {out}", highlight=False)
+
+
+@app.command()
+def calibrate(
+    labels: Annotated[
+        Path, typer.Argument(help="JSONL of labelled items from `evalsentry label`.")
+    ],
+    suite: Annotated[Path, typer.Option(help="Suite file whose `judge` settings are calibrated.")],
+    concurrency: Annotated[int, typer.Option("--concurrency", "-c", min=1)] = DEFAULT_CONCURRENCY,
+    cache: Annotated[bool, typer.Option(help="Reuse cached judge responses.")] = True,
+    max_cost: Annotated[
+        float | None, typer.Option("--max-cost", help="Stop judge calls after this many USD.")
+    ] = None,
+    min_kappa: Annotated[
+        float | None,
+        typer.Option(help="Exit 1 if Cohen's kappa is below this, e.g. to gate judge changes."),
+    ] = None,
+    show: Annotated[int, typer.Option(help="Disagreements to list.")] = 10,
+    json_out: Annotated[Path | None, typer.Option(help="Write a JSON report here.")] = None,
+) -> None:
+    """Measure how often the suite's LLM judge agrees with human labels."""
+    err_console = Console(stderr=True)
+    try:
+        (loaded,) = load_suites(suite)
+        if loaded.judge is None:
+            raise ConfigError(f"{suite}: suite has no `judge` to calibrate")
+        items = load_items(labels)
+        result = asyncio.run(_calibrate(items, loaded.judge, concurrency, cache, max_cost))
+    except ValueError:  # more than one suite unpacked
+        err_console.print("[red]error:[/] --suite must be a single suite file", highlight=False)
+        raise typer.Exit(ExitCode.USAGE_ERROR) from None
+    except (ConfigError, StorageError) as exc:
+        err_console.print(f"[red]error:[/] {exc}", highlight=False)
+        raise typer.Exit(ExitCode.USAGE_ERROR) from None
+
+    render_calibration(result, loaded.judge.model, Console(), show=show)
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        json_out.write_text(calibration_to_json(result, loaded.judge.model), encoding="utf-8")
+
+    kappa = result.agreement.kappa if result.agreement else None
+    if min_kappa is not None and (kappa is None or kappa.estimate < min_kappa):
+        raise typer.Exit(ExitCode.TESTS_FAILED)
+
+
+async def _calibrate(
+    items: list[LabelItem],
+    judge_config: JudgeConfig,
+    concurrency: int,
+    use_cache: bool,
+    max_cost: float | None,
+) -> Calibration:
+    meter = CostMeter(max_cost)
+    with ResponseCache(DEFAULT_CACHE_PATH) if use_cache else nullcontext() as response_cache:
+        judge = build_judge(judge_config, create_judge_client, response_cache, CacheMode.USE, meter)
+        try:
+            return await run_calibration(items, judge, concurrency=concurrency, meter=meter)
+        finally:
+            await judge.client.aclose()
 
 
 def _as_text(value: object) -> str:
