@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../schema/suite.schema.json
+# Judge configuration under calibration. `evalsentry calibrate` uses only the `judge`
+# block; the target and test are placeholders required by the suite format.
+suite: judge-calibration
+target:
+  type: python
+  function: unused:unused
+judge:
+  model: gpt-4o-mini
+  api_key: ${OPENAI_API_KEY}
+tests:
+  - id: placeholder
+    input: unused
+    assert:
+      - type: contains
+        value: unused
